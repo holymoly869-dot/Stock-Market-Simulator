@@ -86,7 +86,7 @@ jobs:
           mkdir -p "$OUT/values" "$OUT/mipmap-anydpi-v26"
           printf '<?xml version="1.0" encoding="utf-8"?>\n<resources><color name="sms_icon_bg">#%s</color></resources>\n' "$BG" > "$OUT/values/sms_icon_bg.xml"
           for X in ic_launcher ic_launcher_round; do
-            printf '<?xml version="1.0" encoding="utf-8"?>\n<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">\n  <background android:drawable="@color/sms_icon_bg"/>\n  <foreground android:drawable="@mipmap/sms_icon_fg"/>\n</adaptive-icon>\n' > "$OUT/mipmap-anydpi-v26/$X.xml"
+            printf '<?xml version="1.0" encoding="utf-8"?>\n<adaptive-icon xmlns:android="http://android.com">\n  <background android:drawable="@color/sms_icon_bg"/>\n  <foreground android:drawable="@mipmap/sms_icon_fg"/>\n</adaptive-icon>\n' > "$OUT/mipmap-anydpi-v26/$X.xml"
           done
           for D in mdpi:48:108 hdpi:72:162 xhdpi:96:216 xxhdpi:144:324 xxxhdpi:192:432; do
             IFS=: read -r N L F <<< "$D"
@@ -102,27 +102,35 @@ jobs:
           echo "Icon installed. Launcher files now:"; find "$RES" -name 'ic_launcher*' -o -name 'sms_icon*' | sort
           grep -n 'icon' app/platforms/android/app/src/main/AndroidManifest.xml || true
 
-      - name: Build
+      - name: Decode Keystore
+        run: echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > app/release-key.keystore
+
+      - name: Build Signed Release APK
         run: |
           cd app
           echo "Gradle distribution: $CORDOVA_ANDROID_GRADLE_DISTRIBUTION_URL"
           for i in 1 2 3; do
             [ "$i" -gt 1 ] && { echo "Retrying build (attempt $i)..."; sleep 20; }
-            cordova build android --debug && exit 0
+            cordova build android --release -- \
+              --keystore=release-key.keystore \
+              --storePassword="${{ secrets.KEYSTORE_PASSWORD }}" \
+              --alias="${{ secrets.KEY_ALIAS }}" \
+              --password="${{ secrets.KEY_PASSWORD }}" \
+              --packageType=apk && exit 0
             echo "Build attempt $i failed"
           done
           exit 1
 
       - uses: actions/upload-artifact@v4
         with:
-          name: stock-market-simulator-apk
-          path: app/platforms/android/app/build/outputs/apk/debug/app-debug.apk
+          name: stock-market-simulator-release-apk
+          path: app/platforms/android/app/build/outputs/apk/release/app-release.apk
 
       - name: Publish release (easy download on a phone)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "build-${{ github.run_number }}" \
-            app/platforms/android/app/build/outputs/apk/debug/app-debug.apk \
-            --title "Build ${{ github.run_number }}" \
-            --notes "Debug APK. Install on every phone that will play."
+            app/platforms/android/app/build/outputs/apk/release/app-release.apk \
+            --title "Release Build ${{ github.run_number }}" \
+            --notes "Signed Release APK ready for Uptodown."
